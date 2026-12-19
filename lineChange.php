@@ -768,7 +768,70 @@ $floor = $_SESSION['Floor']; ?>
             }
         }
 
+        var lineChangeTransferPending = false;
+        var lineChangeTransferRequestsPending = 0;
+        var lineChangeRequestIds = {};
+
+        function lineChangeRequestKey(payload) {
+            var keys = [
+                'opid', 'mtid', 'mlineno', 'mmSO', 'TOBY', 'TOSY', 'TONP',
+                'mmColor', 'P_PRO_TYPE', 'msize', 'OSZE', 'mhour', 'mqty',
+                'OLIN', 'OSNO', 'OBUY', 'OSTY', 'OCLR', 'OUID', 'OTYP',
+                'MBLNR', 'MJAHR', 'ZEILE'
+            ];
+            var signature = keys.map(function(key) {
+                return encodeURIComponent(String(payload[key] == null ? '' : payload[key]));
+            }).join('|');
+            return 'lineChange.request.' + signature;
+        }
+
+        function getLineChangeRequestId(payload) {
+            var key = lineChangeRequestKey(payload);
+            var requestId = lineChangeRequestIds[key] || null;
+            try {
+                requestId = requestId || window.sessionStorage.getItem(key);
+            } catch (e) {}
+
+            if (!requestId) {
+                var bytes = new Uint8Array(16);
+                if (window.crypto && window.crypto.getRandomValues) {
+                    window.crypto.getRandomValues(bytes);
+                } else {
+                    for (var i = 0; i < bytes.length; i++) {
+                        bytes[i] = Math.floor(Math.random() * 256);
+                    }
+                }
+                requestId = Array.prototype.map.call(bytes, function(byte) {
+                    return ('0' + byte.toString(16)).slice(-2);
+                }).join('');
+                lineChangeRequestIds[key] = requestId;
+                try {
+                    window.sessionStorage.setItem(key, requestId);
+                } catch (e) {}
+            }
+
+            return requestId;
+        }
+
+        function finishLineChangeRequest(payload, responseText) {
+            var key = lineChangeRequestKey(payload);
+            if (/DUPLICATE:|change successful/i.test(responseText)) {
+                delete lineChangeRequestIds[key];
+                try {
+                    window.sessionStorage.removeItem(key);
+                } catch (e) {}
+            }
+
+            lineChangeTransferRequestsPending--;
+            if (lineChangeTransferRequestsPending <= 0) {
+                lineChangeTransferRequestsPending = 0;
+                lineChangeTransferPending = false;
+            }
+        }
+
         function onUpdatee() {
+            if (lineChangeTransferPending) return;
+
             var OQTY = document.getElementById("mmqty").innerText;
             var OSZE = document.getElementById("mmsize").innerText;
             var OCLR = document.getElementById("mmmColor").innerText;
@@ -838,6 +901,8 @@ $floor = $_SESSION['Floor']; ?>
             }
             if (perSizeChanges.length > 0) {
                 // send one request per size using existing opid=21 logic (mqty must be in pieces)
+                lineChangeTransferPending = true;
+                lineChangeTransferRequestsPending = perSizeChanges.length;
                 perSizeChanges.forEach(function(it) {
                     var payload = {
                         MBLNR: document.getElementById("mMBLNR").value,
@@ -868,12 +933,17 @@ $floor = $_SESSION['Floor']; ?>
                         ONOP: ONOP,
                         OTYP: OTYP
                     };
+                    payload.REQUEST_ID = getLineChangeRequestId(payload);
                     $.ajax({
                         type: 'POST',
                         url: 'ajaxLineChange.php',
                         data: payload,
                         success: function(html) {
+                            var responseText = $('<div>').html(html).text();
                             handleAjaxResponse(html);
+                            finishLineChangeRequest(payload, responseText);
+                            if (!/DUPLICATE:|change successful/i.test(responseText)) return;
+
                             try {
                                 // find row corresponding to this size and decrement WIP/panel values (panelsChange stored in it.panels)
                                 var selector = '#modalSizeBody tr[data-size="' + it.size.replace(/"/g, '\\"') + '"]';
@@ -898,6 +968,10 @@ $floor = $_SESSION['Floor']; ?>
                             } catch (e) {
                                 console.error('Post-change UI update failed', e);
                             }
+                        },
+                        error: function(xhr, status, error) {
+                            handleAjaxResponse('Transfer request failed: ' + error + '. Retry the same transfer; the request will not be duplicated.');
+                            finishLineChangeRequest(payload, '');
                         }
                     });
                 });
@@ -1064,41 +1138,48 @@ $floor = $_SESSION['Floor']; ?>
                         return;
                     }
                     var opid = 21;
+                    var payload = {
+                        MBLNR: document.getElementById("mMBLNR").value,
+                        MJAHR: document.getElementById("mMJAHR").value,
+                        ZEILE: document.getElementById("mZEILE").value,
+                        opid: opid,
+                        mtid: mtid,
+                        mlineno: mlineno,
+                        mmSO: mmSO,
+                        TOBY: TOBY,
+                        TOSY: TOSY,
+                        TONP: TONP,
+                        mmColor: mmColor,
+                        msize: msize,
+                        mhour: mhour,
+                        mqty: mqty,
+                        OQTY: OQTY,
+                        OSZE: OSZE,
+                        OHOUR: OHOUR,
+                        OCLR: OCLR,
+                        OSTY: OSTY,
+                        OBUY: OBUY,
+                        OSNO: OSNO,
+                        OLIN: OLIN,
+                        OUID: OUID,
+                        ONOP: ONOP,
+                        OTYP: OTYP
+                    };
+                    payload.REQUEST_ID = getLineChangeRequestId(payload);
+                    lineChangeTransferPending = true;
+                    lineChangeTransferRequestsPending = 1;
                     $.ajax({
                         type: 'POST',
                         url: 'ajaxLineChange.php',
-                        data: {
-                            MBLNR: document.getElementById("mMBLNR").value,
-                            MJAHR: document.getElementById("mMJAHR").value,
-                            ZEILE: document.getElementById("mZEILE").value,
-                            opid: opid,
-                            mtid: mtid,
-                            mlineno: mlineno,
-                            mmSO: mmSO,
-                            TOBY: TOBY,
-                            TOSY: TOSY,
-                            TONP: TONP,
-                            mmColor: mmColor,
-                            msize: msize,
-                            mhour: mhour,
-                            mqty: mqty,
-                            MBLNR: document.getElementById("mMBLNR").value,
-                            MJAHR: document.getElementById("mMJAHR").value,
-                            ZEILE: document.getElementById("mZEILE").value,
-                            OQTY: OQTY,
-                            OSZE: OSZE,
-                            OHOUR: OHOUR,
-                            OCLR: OCLR,
-                            OSTY: OSTY,
-                            OBUY: OBUY,
-                            OSNO: OSNO,
-                            OLIN: OLIN,
-                            OUID: OUID,
-                            ONOP: ONOP,
-                            OTYP: OTYP
-                        },
+                        data: payload,
                         success: function(html) {
+                            var responseText = $('<div>').html(html).text();
                             handleAjaxResponse(html);
+                            finishLineChangeRequest(payload, responseText);
+                        },
+                        error: function(xhr, status, error) {
+                            handleAjaxResponse('Transfer request failed: ' + error + '. Retry the same transfer; the request will not be duplicated.');
+                            finishLineChangeRequest(payload, '');
                         }
                     });
                     return;

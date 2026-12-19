@@ -558,23 +558,63 @@ if ($OPPID == 11) {
         return;
     }
 
-    $requestIdEsc = mysqli_real_escape_string($db, $requestId);
-    $claimSql = "INSERT IGNORE INTO `production_request_keys` (`request_id`) VALUES ('$requestIdEsc')";
-    if ($db->query($claimSql) !== TRUE) {
-        echo "Error: Could not register this production request. No production was saved.";
-        return;
-    }
-    if ($db->affected_rows !== 1) {
-        echo "DUPLICATE: This request was already registered; no second production row was inserted. Verify the production list before retrying.";
-        return;
-    }
+    $transactionStarted = false;
+    $saveOutputBufferLevel = ob_get_level();
+    try {
+        if (!$db->begin_transaction()) {
+            throw new RuntimeException('Could not start the production transaction.');
+        }
+        $transactionStarted = true;
 
-    if ($prodTarget === 'FINISHING') {
-        saveTPFN($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
-    } else if ($prodTarget === 'PACKING') {
-        saveTPPK($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
-    } else {
-        saveOUTPUTDETAILS($BUDAT, $productionDbLine, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $SBUDDAT, $TYPE, $REJID, $db, $CC, $effectivePProType);
+        $requestIdEsc = mysqli_real_escape_string($db, $requestId);
+        $claimSql = "INSERT IGNORE INTO `production_request_keys` (`request_id`) VALUES ('$requestIdEsc')";
+        if ($db->query($claimSql) !== TRUE) {
+            throw new RuntimeException('production_request_keys: ' . $db->error, (int)$db->errno);
+        }
+        if ($db->affected_rows !== 1) {
+            $db->rollback();
+            $transactionStarted = false;
+            echo "DUPLICATE: This request was already registered; no second production row was inserted. Verify the production list before retrying.";
+            return;
+        }
+
+        ob_start();
+        if ($prodTarget === 'FINISHING') {
+            saveTPFN($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
+        } else if ($prodTarget === 'PACKING') {
+            saveTPPK($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
+        } else {
+            saveOUTPUTDETAILS($BUDAT, $productionDbLine, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $SBUDDAT, $TYPE, $REJID, $db, $CC, $effectivePProType);
+        }
+        $saveMessage = ob_get_clean();
+
+        if ($saveMessage === false || trim($saveMessage) === '' || stripos($saveMessage, 'error') !== false) {
+            throw new RuntimeException('The production row or its related details could not be saved.');
+        }
+        if (!$db->commit()) {
+            throw new RuntimeException('Could not commit the production transaction.');
+        }
+        $transactionStarted = false;
+        echo $saveMessage;
+    } catch (Throwable $e) {
+        while (ob_get_level() > $saveOutputBufferLevel) {
+            ob_end_clean();
+        }
+        if ($transactionStarted) {
+            try {
+                $db->rollback();
+            } catch (Throwable $rollbackError) {
+                error_log('ajaxLineOut production rollback failed: ' . $rollbackError->getMessage());
+            }
+        }
+        error_log('ajaxLineOut production save failed: ' . $e->getMessage());
+
+        if ((int)$e->getCode() === 1146 &&
+            strpos($e->getMessage(), 'production_request_keys') !== false) {
+            echo 'Error: Production database setup is incomplete. Ask the administrator to apply production_request_keys.sql.';
+        } else {
+            echo 'Error: Production could not be saved. Check the production list before retrying; contact the administrator if it is missing.';
+        }
     }
 }
 

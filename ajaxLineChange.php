@@ -1008,6 +1008,11 @@ function getCombinedTotalWip($db, $lineno, $sono, $buyer = '', $style = '', $col
 
 //all change
 if (intval($_POST["opid"]) === 21) {
+    $requestId = isset($_POST['REQUEST_ID']) ? strtolower(trim((string)$_POST['REQUEST_ID'])) : '';
+    if (!preg_match('/^[a-f0-9]{32}$/', $requestId)) {
+        echo "Error: Invalid transfer request. Refresh the page and try again.";
+        exit;
+    }
 
     date_default_timezone_set('Asia/Dhaka');
     $dt = new DateTime();
@@ -1065,17 +1070,36 @@ if (intval($_POST["opid"]) === 21) {
     }
     $histSizeEsc = $db->real_escape_string($histSize);
 
-    // ------------------- WIP availability check (from code2) -------------------
-    // required panels (approx) to satisfy move: ceil(mqty / TONP)
-    $reqPanels = 0;
-    if (isset($mqty) && isset($TONP) && intval($TONP) > 0) {
-        $reqPanels = (int) ceil(floatval($mqty) / max(1, intval($TONP)));
-    }
-    $availableWip = getCombinedTotalWip($db, $OLIN, $OSNO, $OBUY, $OSTY, $OCLR, $ppro);
-    if ($reqPanels > 0 && $reqPanels > $availableWip) {
-        echo "? Insufficient WIP. Requested: {$reqPanels}, Available: {$availableWip}";
-        exit;
-    }
+    try {
+        if (!$db->begin_transaction()) {
+            throw new Exception('Could not start transfer transaction.');
+        }
+
+        $requestIdEsc = $db->real_escape_string($requestId);
+        $claimSql = "INSERT IGNORE INTO `line_change_request_keys` (`request_id`) VALUES ('$requestIdEsc')";
+        if (!$db->query($claimSql)) {
+            throw new Exception('Could not register the transfer request: ' . $db->error);
+        }
+        if ($db->affected_rows !== 1) {
+            $db->rollback();
+            echo "DUPLICATE: This transfer request was already processed; no duplicate history was added.";
+            exit;
+        }
+
+        // Check WIP after claiming the request so retries of a completed transfer
+        // are recognized as duplicates before the reduced WIP can reject them.
+        $reqPanels = 0;
+        if ($mqty > 0 && $TONP > 0) {
+            $reqPanels = (int) ceil($mqty / $TONP);
+        }
+        $availableWip = getCombinedTotalWip($db, $OLIN, $OSNO, $OBUY, $OSTY, $OCLR, $ppro);
+        if ($reqPanels > 0 && $reqPanels > $availableWip) {
+            $db->rollback();
+            echo "? Insufficient WIP. Requested: {$reqPanels}, Available: {$availableWip}";
+            exit;
+        }
+
+        $successMessage = '';
 
     // ================= INPUT DETAILS =================
     if ($tablename === 'inputdetails') {
@@ -1109,7 +1133,9 @@ if (intval($_POST["opid"]) === 21) {
         ('{$BUDAT}','{$OLIN}','{$OSNO}','{$OBUY}','{$OSTY}','{$OCLR}','{$pproEsc}',
          '{$OSZE}',-{$mqty},'{$OUID}','{$NOP}',-{$mqty},'{$UPTIME}',
          '{$OMBLNR}','{$OMJAHR}','{$OZEILE}','{$mtid}')";
-        $db->query($sql);
+        if (!$db->query($sql)) {
+            throw new Exception('Source insert failed: ' . $db->error);
+        }
 
         // TARGET INSERT
         $sqlTO = "INSERT INTO inputdetails
@@ -1138,14 +1164,19 @@ if (intval($_POST["opid"]) === 21) {
                 $histSizeEsc,
                 $changeTime
             );
-            $db->query($sqlHistSrc);
+            if (!$db->query($sqlHistSrc)) {
+                throw new Exception('Source history insert failed: ' . $db->error);
+            }
 
             // compute target old qty for history (before insert)
             $targetOldQty = 0;
             if (trim((string)$msize) !== '') {
                 $sqlTargetOld = "SELECT IFNULL(SUM(QTY),0) AS QTY FROM inputdetails WHERE LINENO='" . $db->real_escape_string($mlineno) . "' AND SONO='" . $db->real_escape_string($mmSO) . "' AND SIZE='" . $db->real_escape_string($msize) . "'";
                 $resT = $db->query($sqlTargetOld);
-                if ($resT && $rT = $resT->fetch_assoc()) $targetOldQty = intval($rT['QTY']);
+                if (!$resT || !($rT = $resT->fetch_assoc())) {
+                    throw new Exception('Could not read the target quantity.');
+                }
+                $targetOldQty = intval($rT['QTY']);
             }
             $newTargetQty = $targetOldQty + $mqty;
             // target history (references newly-inserted row id)
@@ -1161,12 +1192,12 @@ if (intval($_POST["opid"]) === 21) {
                 $db->real_escape_string($msize),
                 $changeTime
             );
-            $db->query($sqlHistTgt);
-            echo "? Input change successful|SRC_SIZE={$OSZE}|TGT_SIZE={$msize}|PIECES={$mqty}";
+            if (!$db->query($sqlHistTgt)) {
+                throw new Exception('Target history insert failed: ' . $db->error);
+            }
+            $successMessage = "? Input change successful|SRC_SIZE={$OSZE}|TGT_SIZE={$msize}|PIECES={$mqty}";
         } else {
-            $err = $db->error;
-            error_log("ajaxLineChange: input target insert failed: " . $err . " | SQL: " . $sqlTO);
-            echo "Input target error: " . $err;
+            throw new Exception('Input target insert failed: ' . $db->error);
         }
     }
 
@@ -1186,7 +1217,7 @@ if (intval($_POST["opid"]) === 21) {
                 $oldQty = intval($old['QTY'] ?? 0);
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
         } else {
             $sqlOld = "SELECT BUDAT,SBUDDAT,QTY FROM outputdetails WHERE TID='" . $db->real_escape_string($mtid) . "'";
@@ -1204,7 +1235,9 @@ if (intval($_POST["opid"]) === 21) {
         VALUES
         ('{$BUDATOLD}','{$OLIN}','{$OSNO}','{$OBUY}','{$OSTY}','{$OCLR}',
          '{$pproEsc}','{$OSZE}',-{$mqty},'{$OUID}','{$SBUDDATOLD}','{$OTYP}','{$mtid}')";
-        $db->query($sql);
+        if (!$db->query($sql)) {
+            throw new Exception('Source insert failed: ' . $db->error);
+        }
 
         // TARGET INSERT
         $sqlTO = "INSERT INTO outputdetails
@@ -1232,14 +1265,19 @@ if (intval($_POST["opid"]) === 21) {
                 $histSizeEsc,
                 $changeTime
             );
-            $db->query($sqlHistSrc);
+            if (!$db->query($sqlHistSrc)) {
+                throw new Exception('Source history insert failed: ' . $db->error);
+            }
 
             // compute target old qty for history (before insert)
             $targetOldQty = 0;
             if (trim((string)$msize) !== '') {
                 $sqlTargetOld = "SELECT IFNULL(SUM(QTY),0) AS QTY FROM outputdetails WHERE LINENO='" . $db->real_escape_string($mlineno) . "' AND SONO='" . $db->real_escape_string($mmSO) . "' AND SIZE='" . $db->real_escape_string($msize) . "'";
                 $resT = $db->query($sqlTargetOld);
-                if ($resT && $rT = $resT->fetch_assoc()) $targetOldQty = intval($rT['QTY']);
+                if (!$resT || !($rT = $resT->fetch_assoc())) {
+                    throw new Exception('Could not read the target quantity.');
+                }
+                $targetOldQty = intval($rT['QTY']);
             }
             $newTargetQty = $targetOldQty + $mqty;
             // target history (references newly-inserted row id)
@@ -1255,12 +1293,12 @@ if (intval($_POST["opid"]) === 21) {
                 $db->real_escape_string($msize),
                 $changeTime
             );
-            $db->query($sqlHistTgt);
-            echo "? Sewing output change successful|SRC_SIZE={$OSZE}|TGT_SIZE={$msize}|PIECES={$mqty}";
+            if (!$db->query($sqlHistTgt)) {
+                throw new Exception('Target history insert failed: ' . $db->error);
+            }
+            $successMessage = "? Sewing output change successful|SRC_SIZE={$OSZE}|TGT_SIZE={$msize}|PIECES={$mqty}";
         } else {
-            $err = $db->error;
-            error_log("ajaxLineChange: output target insert failed: " . $err . " | SQL: " . $sqlTO);
-            echo "? Sewing output target error: " . $err;
+            throw new Exception('Output target insert failed: ' . $db->error);
         }
     }
 
@@ -1281,7 +1319,7 @@ if (intval($_POST["opid"]) === 21) {
                 $oldQty = intval($old['QTY'] ?? 0);
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
         } else {
             $sqlOld = "SELECT BUDAT,sysdt,PDQTY FROM tpfn WHERE TXNID='" . $db->real_escape_string($mtid) . "'";
@@ -1299,7 +1337,9 @@ if (intval($_POST["opid"]) === 21) {
         VALUES
         ('{$BUDATOLD}','{$OLIN}','{$OSNO}','{$OBUY}','{$OSTY}','{$OCLR}',
          '{$pproEsc}','{$OSZE}',-{$mqty},'{$OUID}','{$OTYP}','{$mtid}','{$SBUDDATOLD}','" . line_change_order_type('tpfn', $OTYP) . "','" . line_change_order_type('tpfn', $OTYP) . "')";
-        $db->query($sql);
+        if (!$db->query($sql)) {
+            throw new Exception('Source insert failed: ' . $db->error);
+        }
 
         // TARGET INSERT
         $sqlTO = "INSERT INTO tpfn
@@ -1327,14 +1367,19 @@ if (intval($_POST["opid"]) === 21) {
                 $histSizeEsc,
                 $changeTime
             );
-            $db->query($sqlHistSrc);
+            if (!$db->query($sqlHistSrc)) {
+                throw new Exception('Source history insert failed: ' . $db->error);
+            }
 
             // compute target old qty for history (before insert)
             $targetOldQty = 0;
             if (trim((string)$msize) !== '') {
                 $sqlTargetOld = "SELECT IFNULL(SUM(PDQTY),0) AS QTY FROM tpfn WHERE LNNUM='" . $db->real_escape_string($mlineno) . "' AND SONUM='" . $db->real_escape_string($mmSO) . "' AND SIZEF='" . $db->real_escape_string($msize) . "'";
                 $resT = $db->query($sqlTargetOld);
-                if ($resT && $rT = $resT->fetch_assoc()) $targetOldQty = intval($rT['QTY']);
+                if (!$resT || !($rT = $resT->fetch_assoc())) {
+                    throw new Exception('Could not read the target quantity.');
+                }
+                $targetOldQty = intval($rT['QTY']);
             }
             $newTargetQty = $targetOldQty + $mqty;
             // target history (references newly-inserted row id)
@@ -1350,15 +1395,25 @@ if (intval($_POST["opid"]) === 21) {
                 $db->real_escape_string($msize),
                 $changeTime
             );
-            $db->query($sqlHistTgt);
-            echo "? Finishing change successful|SRC_SIZE={$OSZE}|TGT_SIZE={$msize}|PIECES={$mqty}";
+            if (!$db->query($sqlHistTgt)) {
+                throw new Exception('Target history insert failed: ' . $db->error);
+            }
+            $successMessage = "? Finishing change successful|SRC_SIZE={$OSZE}|TGT_SIZE={$msize}|PIECES={$mqty}";
         } else {
-            $err = $db->error;
-            error_log("ajaxLineChange: finishing target insert failed: " . $err . " | SQL: " . $sqlTO);
-            echo "? Finishing target error: " . $err;
+            throw new Exception('Finishing target insert failed: ' . $db->error);
         }
     } else {
-        echo "Invalid table";
+        throw new Exception('Invalid transfer table.');
+    }
+
+    if (!$db->commit()) {
+        throw new Exception('Could not commit the transfer.');
+    }
+    echo $successMessage;
+    } catch (Exception $e) {
+        $db->rollback();
+        error_log('ajaxLineChange opid=21 transfer failed: ' . $e->getMessage());
+        echo 'Transfer failed; no data was saved: ' . $e->getMessage();
     }
 }
 
@@ -1381,6 +1436,7 @@ if (($_POST["opid"]) == 24) {
     $OLIN = $_POST["OLIN"];
     $OUID = $_POST["OUID"];
     $NOP =  $_POST["ONOP"];
+    $TONP = isset($_POST['TONP']) ? $_POST['TONP'] : '';
     $OMBLNR = isset($_POST['MBLNR']) ? $_POST['MBLNR'] : '';
     $OMJAHR = isset($_POST['MJAHR']) ? $_POST['MJAHR'] : '';
     $OZEILE = isset($_POST['ZEILE']) ? $_POST['ZEILE'] : '';
@@ -1445,7 +1501,7 @@ if (($_POST["opid"]) == 24) {
                 }
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
             // source reduce and insert 
             $sql = "INSERT INTO `outputdetails` (`BUDAT`, `LINENO`, `SONO`, `BUYER`,
@@ -1471,17 +1527,18 @@ if (($_POST["opid"]) == 24) {
             break;
         case 'tpfn':
             $dt = new DateTime('now', new DateTimezone('Asia/Dhaka'));
+            $sysdt = $dt->format('Y-m-d H:i:s');
             // For packing changes: insert the change as a positive PDQTY so packing totals increase
             $sqlInsert = sprintf(
                 "INSERT INTO tppk (BUDAT,LNNUM,SONUM,BUYER,STYLE,COLOR,P_PRO_TYPE,SIZEF,PDQTY,USRID,TYPEF,REFID,sysdt,ORDER_TYPE,REV_ORDER_TYPE) VALUES ('%s','%s','%s','%s','%s','%s','%s','%s',%d,'%s','%s',0,'%s','%s','%s')",
                 $BUDAT,
-                $LINENO,
-                $SONO,
-                $BUYER,
-                $STYLE,
-                $COLOR,
+                $mlineno,
+                $SONO ?? '',
+                $TOBY,
+                $TOSY,
+                $mmColor,
                 $pproEsc,
-                $SIZE,
+                $msize,
                 $mqty,
                 $db->real_escape_string($OUID ?? $uid),
                 $TYPE,
@@ -1565,6 +1622,7 @@ if (($_POST["opid"]) == 26) {
     $TONP = intval($_POST["TONP"]);
     $mqty = intval($_POST["OQTY"]);
     $UPQTY = $mqty;
+    $TONP = isset($_POST['TONP']) ? $_POST['TONP'] : '';
 
     $tablename = $_SESSION['tblname'];
     // prefer explicit selected P_PRO_TYPE / TONP when available
@@ -1577,7 +1635,7 @@ if (($_POST["opid"]) == 26) {
         isset($_POST['TOSY']) ? $_POST['TOSY'] : '',
         isset($_POST['mmColor']) ? $_POST['mmColor'] : '',
         isset($_POST['msize']) ? $_POST['msize'] : '',
-        isset($_POST['TONP']) ? $_POST['TONP'] : ''
+        $TONP
     );
     $pproEsc = $db->real_escape_string($ppro);
     $origQty = floatval(isset($_POST['OQTY']) ? $_POST['OQTY'] : 0);
@@ -1626,7 +1684,7 @@ if (($_POST["opid"]) == 26) {
                 }
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
             // source reduce and insert 
             $sql = "INSERT INTO `outputdetails` (`BUDAT`, `LINENO`, `SONO`, `BUYER`,
@@ -1667,7 +1725,7 @@ if (($_POST["opid"]) == 26) {
                 }
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
             // determine P_PRO_TYPE if possible
             $ppro = getEffectivePPro($db, isset($mmSO) ? $mmSO : '', isset($OSNO) ? $OSNO : '', $mtid);
@@ -1713,7 +1771,7 @@ if (($_POST["opid"]) == 26) {
                 }
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
 
             // determine P_PRO_TYPE if possible
@@ -1839,7 +1897,7 @@ if (($_POST["opid"]) == 25) {
                 }
             } else {
                 $BUDATOLD = $BUDAT;
-                $SBUDDATOLD = $SBUDDAT;
+                $SBUDDATOLD = isset($SBUDDAT) ? $SBUDDAT : '';
             }
             // source reduction
             $sql = "INSERT INTO `outputdetails` (`BUDAT`, `LINENO`, `SONO`, `BUYER`,
@@ -2064,7 +2122,7 @@ if (($_POST["opid"]) == 23) {
                 $sqlTO = "INSERT INTO `outputdetails` (`BUDAT`, `LINENO`, `SONO`, `BUYER`,
                      `STYLE`, `COLOR`, `P_PRO_TYPE`, `SIZE`, `QTY`, `UID`,`SBUDDAT`,`TYPE`,`CREFID`) 
                      VALUES ('{$BUDATOLD}','{$OLIN}','{$mmSO}','{$TOBY}',
-                     '{$TOSY}','{$mmColor}','{$pproEsc}','{$msize}','{$newQty}','{$OUID}','{$SBUDDAT}','{$TYPE}','{$mtid}')";
+                     '{$TOSY}','{$mmColor}','{$pproEsc}','{$msize}','{$newQty}','{$OUID}','{$SBUDDATOLD}','{$TYPE}','{$mtid}')";
                 $sqlTO = remove_ppro_from_insert($db, 'outputdetails', $sqlTO, $pproEsc);
                 $resultTO = $db->query($sqlTO);
                 if ($resultTO === TRUE) {
