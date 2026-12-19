@@ -486,11 +486,21 @@ if ($OPPID == 11) {
     $pLINE_clean = trim((string)$pLINE);
     $UIDD_clean  = trim((string)$UIDD);
 
-    if ($pLINE_clean === '' || $pLINE_clean === '-' || strcasecmp($pLINE_clean, 'undefined') === 0) {
+    $sessionLine = trim((string)$lineNo);
+    $lineSource = $sessionLine;
+    if ($lineSource === '' || $lineSource === '-' || strcasecmp($lineSource, 'undefined') === 0) {
+        $lineSource = $pLINE_clean;
+    }
+    $productionDbLine = convertUnitToFloor($lineSource);
+    $productionDisplayLine = convertFloorToUnit($productionDbLine);
+
+    if ($productionDbLine === '' || $productionDbLine === '-' ||
+        strcasecmp($productionDbLine, 'undefined') === 0 || strcasecmp($productionDbLine, 'null') === 0) {
         echo "Error: Line number missing. Please login again and select the line.";
         return;
     }
-    if ($UIDD_clean === '' || $UIDD_clean === '-' || strcasecmp($UIDD_clean, 'undefined') === 0) {
+    if ($UIDD_clean === '' || $UIDD_clean === '-' || strcasecmp($UIDD_clean, 'undefined') === 0 ||
+        strcasecmp($UIDD_clean, 'null') === 0) {
         echo "Error: User id missing. Please login again.";
         return;
     }
@@ -500,9 +510,16 @@ if ($OPPID == 11) {
     }
 
     // keep the trimmed values for everything downstream
-    $pLINE    = $pLINE_clean;
-    $LINENOLV = $pLINE_clean;
+    $pLINE    = $productionDisplayLine;
+    $LINENOLV = $productionDisplayLine;
+    $dbLineNo = $productionDbLine;
     $UIDD     = $UIDD_clean;
+
+    $requestId = isset($data['REQUEST_ID']) ? strtolower(trim((string)$data['REQUEST_ID'])) : '';
+    if (!preg_match('/^[a-f0-9]{32}$/', $requestId)) {
+        echo "Error: Invalid production request. Please try again.";
+        return;
+    }
 
     // Determine effective P_PRO_TYPE
     $clientPPro = isset($data['PROTYPE']) ? trim($data['PROTYPE']) : '';
@@ -541,12 +558,23 @@ if ($OPPID == 11) {
         return;
     }
 
+    $requestIdEsc = mysqli_real_escape_string($db, $requestId);
+    $claimSql = "INSERT IGNORE INTO `production_request_keys` (`request_id`) VALUES ('$requestIdEsc')";
+    if ($db->query($claimSql) !== TRUE) {
+        echo "Error: Could not register this production request. No production was saved.";
+        return;
+    }
+    if ($db->affected_rows !== 1) {
+        echo "DUPLICATE: This request was already registered; no second production row was inserted. Verify the production list before retrying.";
+        return;
+    }
+
     if ($prodTarget === 'FINISHING') {
         saveTPFN($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
     } else if ($prodTarget === 'PACKING') {
         saveTPPK($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
     } else {
-        saveOUTPUTDETAILS($BUDAT, $dbLineNo, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $SBUDDAT, $TYPE, $REJID, $db, $CC, $effectivePProType);
+        saveOUTPUTDETAILS($BUDAT, $productionDbLine, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $SBUDDAT, $TYPE, $REJID, $db, $CC, $effectivePProType);
     }
 }
 

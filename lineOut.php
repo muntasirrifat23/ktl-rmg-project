@@ -267,12 +267,72 @@ if ($resAllowed) {
         // Declare global variables for rejectName and selectedValue
         var rejectName = '';
         var selectedValue = '';
+        var productionSavePending = false;
+        var productionRequestId = null;
+
+        function productionRequestStorageKey() {
+            var user = document.getElementById('UID');
+            var line = document.getElementById('idLINE');
+            return 'registration.productionRequest.' +
+                encodeURIComponent(user ? user.innerText.trim() : '') + '.' +
+                encodeURIComponent(line ? line.innerText.trim() : '');
+        }
+
+        function getProductionRequestId() {
+            var storageKey = productionRequestStorageKey();
+            if (!productionRequestId) {
+                try {
+                    productionRequestId = window.sessionStorage.getItem(storageKey);
+                } catch (e) {}
+            }
+            if (!productionRequestId) {
+                var bytes = new Uint8Array(16);
+                if (window.crypto && window.crypto.getRandomValues) {
+                    window.crypto.getRandomValues(bytes);
+                } else {
+                    for (var i = 0; i < bytes.length; i++) {
+                        bytes[i] = Math.floor(Math.random() * 256);
+                    }
+                }
+                productionRequestId = Array.prototype.map.call(bytes, function(byte) {
+                    return ('0' + byte.toString(16)).slice(-2);
+                }).join('');
+                try {
+                    window.sessionStorage.setItem(storageKey, productionRequestId);
+                } catch (e) {}
+            }
+            return productionRequestId;
+        }
+
+        function finishProductionSave(clearRequestId) {
+            productionSavePending = false;
+            var saveButton = document.getElementById('btnSave1');
+            if (saveButton) saveButton.disabled = false;
+            var alternateSaveButton = document.getElementById('btnSave');
+            if (alternateSaveButton) alternateSaveButton.disabled = false;
+
+            if (clearRequestId) {
+                try {
+                    window.sessionStorage.removeItem(productionRequestStorageKey());
+                } catch (e) {}
+                productionRequestId = null;
+            }
+        }
+
+        function resetProductionEntry() {
+            document.getElementById("OPID").innerText = '';
+            $("button.defitem").remove();
+            document.getElementById("qty").innerText = 1;
+            document.getElementById("size").innerText = 'SIZE';
+            document.getElementById('idSizeDiv').style.display = 'block';
+            document.getElementById('rejOpDev').style.display = 'none';
+            document.getElementById('rejListDev').style.display = 'none';
+        }
 
         function onSave() {
+            if (productionSavePending) return;
+
             var FITTY = document.getElementById("FITTY").innerText;
-            if (FITTY == 'REJECT') {
-                document.getElementById("btnSave1").disabled = true;
-            }
 
             // Retrieve the selected time slot value
             var selectedTimeSlot = document.getElementById('idTimeSlot').innerText;
@@ -386,6 +446,13 @@ if ($resAllowed) {
             }
             // ========== END: Client-side WIP Checks ==========
 
+            var requestId = getProductionRequestId();
+            productionSavePending = true;
+            var saveButton = document.getElementById('btnSave1');
+            if (saveButton) saveButton.disabled = true;
+            var alternateSaveButton = document.getElementById('btnSave');
+            if (alternateSaveButton) alternateSaveButton.disabled = true;
+
             // AJAX call to save data
             $.ajax({
                 type: 'POST',
@@ -410,18 +477,35 @@ if ($resAllowed) {
                     rejectName: rejectName,
                     selectedValue: selectedValue,
                     TIME_SLOT: selectedTimeSlot,
+                    REQUEST_ID: requestId,
                 },
                 success: function(msg) {
                     var text = (typeof msg === 'string') ? msg : JSON.stringify(msg);
+
+                    if (text.indexOf('DUPLICATE:') === 0) {
+                        ToastMessage(text.substring(10), "error");
+                        resetProductionEntry();
+                        finishProductionSave(true);
+                        onSizeLoad();
+                        return;
+                    }
 
                     if (text.indexOf('Overproduction') !== -1 ||
                         text.indexOf('Over Production') !== -1 ||
                         text.indexOf('Overproduction blocked') !== -1) {
                         alert(text);
+                        finishProductionSave(false);
                         return;
-                    } else {
-                        ToastMessage(text, "success");
                     }
+
+                    if (text.toLowerCase().indexOf('error') !== -1) {
+                        ToastMessage(text, "error");
+                        finishProductionSave(false);
+                        return;
+                    }
+                    ToastMessage(text, "success");
+                    resetProductionEntry();
+                    finishProductionSave(true);
 
                     // Update UI for the selected size (decrement displayed WIP)
                     try {
@@ -499,17 +583,9 @@ if ($resAllowed) {
                 error: function(xhr, status, error) {
                     console.error('AJAX Error:', error);
                     ToastMessage('Error saving data: ' + error, 'error');
+                    finishProductionSave(false);
                 }
             });
-
-            // Reset UI elements
-            document.getElementById("OPID").innerText = '';
-            $("button.defitem").remove();
-            document.getElementById("qty").innerText = 1;
-            document.getElementById("size").innerText = 'SIZE';
-            document.getElementById('idSizeDiv').style.display = 'block';
-            document.getElementById('rejOpDev').style.display = 'none';
-            document.getElementById('rejListDev').style.display = 'none';
         }
 
         function ToastMessage(msg, type = "error") {
