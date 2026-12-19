@@ -520,6 +520,13 @@ if ($OPPID == 11) {
         echo "Error: Invalid production request. Please try again.";
         return;
     }
+    $processedProductionRequests = isset($_SESSION['production_request_ids']) && is_array($_SESSION['production_request_ids'])
+        ? $_SESSION['production_request_ids']
+        : array();
+    if (isset($processedProductionRequests[$requestId])) {
+        echo "DUPLICATE: This production request was already saved; no second production row was inserted.";
+        return;
+    }
 
     // Determine effective P_PRO_TYPE
     $clientPPro = isset($data['PROTYPE']) ? trim($data['PROTYPE']) : '';
@@ -566,18 +573,6 @@ if ($OPPID == 11) {
         }
         $transactionStarted = true;
 
-        $requestIdEsc = mysqli_real_escape_string($db, $requestId);
-        $claimSql = "INSERT IGNORE INTO `production_request_keys` (`request_id`) VALUES ('$requestIdEsc')";
-        if ($db->query($claimSql) !== TRUE) {
-            throw new RuntimeException('production_request_keys: ' . $db->error, (int)$db->errno);
-        }
-        if ($db->affected_rows !== 1) {
-            $db->rollback();
-            $transactionStarted = false;
-            echo "DUPLICATE: This request was already registered; no second production row was inserted. Verify the production list before retrying.";
-            return;
-        }
-
         ob_start();
         if ($prodTarget === 'FINISHING') {
             saveTPFN($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, $SIZE, $QTY, $UIDD, $TYPE, $db, $REJID, $CC, $SBUDDAT, $effectivePProType);
@@ -595,6 +590,11 @@ if ($OPPID == 11) {
             throw new RuntimeException('Could not commit the production transaction.');
         }
         $transactionStarted = false;
+        $processedProductionRequests[$requestId] = time();
+        if (count($processedProductionRequests) > 256) {
+            $processedProductionRequests = array_slice($processedProductionRequests, -256, null, true);
+        }
+        $_SESSION['production_request_ids'] = $processedProductionRequests;
         echo $saveMessage;
     } catch (Throwable $e) {
         while (ob_get_level() > $saveOutputBufferLevel) {
@@ -608,13 +608,7 @@ if ($OPPID == 11) {
             }
         }
         error_log('ajaxLineOut production save failed: ' . $e->getMessage());
-
-        if ((int)$e->getCode() === 1146 &&
-            strpos($e->getMessage(), 'production_request_keys') !== false) {
-            echo 'Error: Production database setup is incomplete. Ask the administrator to apply production_request_keys.sql.';
-        } else {
-            echo 'Error: Production could not be saved. Check the production list before retrying; contact the administrator if it is missing.';
-        }
+        echo 'Error: Production could not be saved. Check the production list before retrying; contact the administrator if it is missing.';
     }
 }
 
