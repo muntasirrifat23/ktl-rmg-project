@@ -341,6 +341,7 @@ include('server.php');
                     function getFloor(string $lineName): int
                     {
                         $line = strtoupper(str_replace("L-", "", $lineName));
+                        if ($line === 'SUB-45') return 1;
                         $group1 = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
                         $group2 = ['11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '41', '42', '43', '44', '45', '46'];
                         $group3 = ['21', '22', '23', '24', '25', '26', '27', '28', '29', '30'];
@@ -435,6 +436,7 @@ include('server.php');
                     WHERE (IFNULL(FI.TOTAL_IN_SETS,0) - IFNULL(O.TOTAL_OUTQTY, 0)) <> 0
                       AND F.LINENO IN (
                         'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10',
+                        'SUB-45',
                         'L-11', 'L-12', 'L-13', 'L-14', 'L-15', 'L-16', 'L-17', 'L-18', 'L-19', 'L-20',
                         'L-41', 'L-42', 'L-43', 'L-44', 'L-45', 'L-46',
                         'L-21', 'L-22', 'L-23', 'L-24', 'L-25', 'L-26', 'L-27', 'L-28', 'L-29', 'L-30',
@@ -457,6 +459,7 @@ include('server.php');
 
                     $sql .= " ORDER BY 
                         CASE 
+                            WHEN F.LINENO = 'SUB-45' THEN 1
                             WHEN F.LINENO IN ('L-01','L-02','L-03','L-04','L-05','L-06','L-07','L-08','L-09','L-10') THEN 1
                             WHEN F.LINENO IN ('L-11', 'L-12', 'L-13', 'L-14', 'L-15', 'L-16', 'L-17', 'L-18', 'L-19', 'L-20', 'L-41', 'L-42', 'L-43', 'L-44', 'L-45', 'L-46') THEN 2
                             WHEN F.LINENO IN ('L-21', 'L-22', 'L-23', 'L-24', 'L-25', 'L-26', 'L-27', 'L-28', 'L-29', 'L-30') THEN 3
@@ -541,6 +544,7 @@ include('server.php');
                                     'L-08',
                                     'L-09',
                                     'L-10',
+                                    'SUB-45',
                                     'L-11',
                                     'L-12',
                                     'L-13',
