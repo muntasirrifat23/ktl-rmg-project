@@ -242,17 +242,19 @@
               </span>
             </div>
             <div style="position:relative;margin-top:8px;">
-              <input type="password" id="newpass_cp" placeholder="New Password" style="width:100%;padding-right:34px;">
+              <input type="password" id="newpass_cp" placeholder="Ex: Proline.2020" autocomplete="new-password" style="width:100%;padding-right:34px;">
               <span onclick="togglePasswordField('newpass_cp','icon_new_cp')" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);cursor:pointer;color:#7a6a9a;">
                 <i id="icon_new_cp" class="fa-solid fa-eye-slash"></i>
               </span>
             </div>
+            <small id="newpassRequirements" aria-live="polite" style="display:block;margin:6px 4px;font-size:15px;font-weight:700;color:#b00020;">Missing: Uppercase letter, Lowercase letter, Number, Special Character, Minimum 8 Characters required.</small>
             <div style="position:relative;margin-top:8px;">
-              <input type="password" id="confpass_cp" placeholder="Confirm New Password" style="width:100%;padding-right:34px;">
+              <input type="password" id="confpass_cp" placeholder="Confirm New Password" autocomplete="new-password" style="width:100%;padding-right:34px;">
               <span onclick="togglePasswordField('confpass_cp','icon_conf_cp')" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);cursor:pointer;color:#7a6a9a;">
                 <i id="icon_conf_cp" class="fa-solid fa-eye-slash"></i>
               </span>
             </div>
+            <small id="passwordMatchStatus" aria-live="polite" style="display:none;margin:6px 4px;font-size:15px;font-weight:700;"></small>
             <input type="button" value="Submit Change" onclick="loginChangePassword()">
           </div>
         </div>
@@ -343,6 +345,50 @@
       }
     }
 
+    function getMissingPasswordRequirements(password) {
+      var missing = [];
+      if (!/[A-Z]/.test(password)) missing.push('Uppercase letter');
+      if (!/[a-z]/.test(password)) missing.push('Lowercase letter');
+      if (!/[0-9]/.test(password)) missing.push('Number');
+      if (!/[^A-Za-z0-9\s]/.test(password)) missing.push('Special Character');
+      if (password.length < 8) missing.push('Minimum 8 Characters required');
+      return missing;
+    }
+
+    function updatePasswordRequirements() {
+      var password = $('#newpass_cp').val();
+      var missing = getMissingPasswordRequirements(password);
+      var requirements = document.getElementById('newpassRequirements');
+      if (missing.length) {
+        requirements.textContent = 'Missing: ' + missing.join(', ') + '.';
+        requirements.style.color = '#b00020';
+      } else {
+        requirements.textContent = 'All password requirements are met.';
+        requirements.style.color = '#167a35';
+      }
+    }
+
+    function updatePasswordMatchStatus() {
+      var newPassword = $('#newpass_cp').val();
+      var confirmPassword = $('#confpass_cp').val();
+      var status = document.getElementById('passwordMatchStatus');
+
+      if (!confirmPassword) {
+        status.textContent = '';
+        status.style.display = 'none';
+        return;
+      }
+
+      status.style.display = 'block';
+      if (newPassword === confirmPassword) {
+        status.textContent = 'Passwords match.';
+        status.style.color = '#167a35';
+      } else {
+        status.textContent = 'Passwords do not match.';
+        status.style.color = '#b00020';
+      }
+    }
+
     function loginChangePassword() {
       var username = $('#uname').val().trim();
       var oldp = $('#oldpass_cp').val();
@@ -359,6 +405,11 @@
       }
       if (newp !== conf) {
         alert('New password and confirmation do not match');
+        return;
+      }
+      var missingRequirements = getMissingPasswordRequirements(newp);
+      if (missingRequirements.length) {
+        alert('Please add: ' + missingRequirements.join(', ') + '.');
         return;
       }
 
@@ -380,7 +431,13 @@
       });
     }
 
-    $(document).ready(function() { loadCookie(); });
+    $(document).ready(function() {
+      loadCookie();
+      $('#newpass_cp').on('input', updatePasswordRequirements);
+      $('#newpass_cp, #confpass_cp').on('input', updatePasswordMatchStatus);
+      updatePasswordRequirements();
+      updatePasswordMatchStatus();
+    });
   </script>
 </body>
 

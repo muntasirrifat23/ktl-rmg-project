@@ -14,6 +14,16 @@ if (isset($_POST['change_password'])) {
     echo 'Old and new password are required';
     exit;
   }
+  $missingRequirements = array();
+  if (!preg_match('/[A-Z]/', $newp)) $missingRequirements[] = 'Uppercase letter';
+  if (!preg_match('/[a-z]/', $newp)) $missingRequirements[] = 'Lowercase letter';
+  if (!preg_match('/[0-9]/', $newp)) $missingRequirements[] = 'Number';
+  if (!preg_match('/[^A-Za-z0-9\s]/', $newp)) $missingRequirements[] = 'Special Character';
+  if (mb_strlen($newp, 'UTF-8') < 8) $missingRequirements[] = 'Minimum 8 Characters required';
+  if ($missingRequirements) {
+    echo 'Missing: ' . implode(', ', $missingRequirements) . '.';
+    exit;
+  }
 
   function check_password_match($stored, $plain)
   {

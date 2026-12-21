@@ -16,11 +16,12 @@ if(isset($_POST['submit'])){
         exit;
     }
 
-    $newPassword = md5("123"); // reset password to 123
+    $resetPassword = 'Proline.2020';
+    $newPassword = md5($resetPassword);
 
     $update = mysqli_query($db, "UPDATE users SET password='$newPassword' WHERE username='$username'");
     if($update){
-        echo json_encode(["status"=>"success", "message"=>"Password reset to '123' successfully"]);
+        echo json_encode(["status"=>"success", "message"=>"Password reset successfully. New password: " . $resetPassword]);
     } else {
         echo json_encode(["status"=>"error", "message"=>"Database Error"]);
     }
