@@ -1264,7 +1264,6 @@ function  saveOUTPUTDETAILS($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, 
     if ($db->query($sql) === TRUE) {
         $lvvid = '';
         $lvvname = '';
-        $sqld1 = '';
         $last_id = $db->insert_id;
         if ($TYPE === 'DEFECT' || $TYPE === 'DEF') {
             // $REJID expected to be array of arrays: [{id: [...], name: '...', dqty: '...'}...]
@@ -1278,18 +1277,14 @@ function  saveOUTPUTDETAILS($BUDAT, $LINENOLV, $SONOLV, $BUYER, $STYLE, $COLOR, 
                 }
                 $lvvname = isset($val['name']) ? mysqli_real_escape_string($db, $val['name']) : '';
                 $lvdqty = isset($val['dqty']) ? (int)$val['dqty'] : 0;
-                $sqld1  .= "INSERT INTO `rejectdetails`( `ID`, `NAME`, `DFQTY`,`OUTID`) 
-                    VALUES ('{$ids}','{$lvvname}','{$lvdqty}','{$last_id}');";
-            }
-            if (!empty($sqld1)) {
-                if ($db->multi_query($sqld1) === TRUE) {
-                    echo "Sewing:Defect " . $QTY . " pc save successfully. ";
-                } else {
-                    echo "Sewing:Error: " . $sql . "<br>" . $db->error;
+                $detailSql = "INSERT INTO `rejectdetails`( `ID`, `NAME`, `DFQTY`,`OUTID`)
+                    VALUES ('{$ids}','{$lvvname}','{$lvdqty}','{$last_id}')";
+                if ($db->query($detailSql) !== TRUE) {
+                    echo "Sewing:Error in defect details: " . $db->error;
+                    return;
                 }
-            } else {
-                echo "Sewing:Defect " . $QTY . " pc save successfully. ";
             }
+            echo "Sewing:Defect " . $QTY . " pc save successfully. ";
         } else if ($TYPE === 'REJECT' || $TYPE === 'REJ') {
             $sqld1 = "INSERT INTO `reject_items` (`rejectname`, `subrejectname`, `outid`) 
                 VALUES ('{$rejectName}', '{$selectedValue}', '{$last_id}');";
