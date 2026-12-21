@@ -32,6 +32,44 @@ if ($resAllowed) {
     <link rel="stylesheet" type="text/css" href="css/font-awesome.min.css">
     </link>
     <script src="jquery.min.js"></script>
+    <style>
+        .production-save-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 20000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, .55);
+            color: #fff;
+            text-align: center;
+        }
+
+        .production-save-overlay[hidden] {
+            display: none !important;
+        }
+
+        .production-save-dialog {
+            padding: 24px 30px;
+            border-radius: 8px;
+            background: #455f6b;
+            font-weight: 700;
+        }
+
+        .production-save-spinner {
+            width: 42px;
+            height: 42px;
+            margin: 0 auto 12px;
+            border: 5px solid rgba(255, 255, 255, .35);
+            border-top-color: #ffeb3b;
+            border-radius: 50%;
+            animation: production-save-spin .8s linear infinite;
+        }
+
+        @keyframes production-save-spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
 
     <script language="javascript" type="text/javascript">
         $(function() {
@@ -304,8 +342,23 @@ if ($resAllowed) {
             return productionRequestId;
         }
 
+        function showProductionSaveOverlay() {
+            var overlay = document.getElementById('productionSaveOverlay');
+            if (overlay) {
+                overlay.hidden = false;
+                overlay.setAttribute('aria-hidden', 'false');
+            }
+            document.body.setAttribute('aria-busy', 'true');
+        }
+
         function finishProductionSave(clearRequestId) {
             productionSavePending = false;
+            var overlay = document.getElementById('productionSaveOverlay');
+            if (overlay) {
+                overlay.hidden = true;
+                overlay.setAttribute('aria-hidden', 'true');
+            }
+            document.body.removeAttribute('aria-busy');
             var saveButton = document.getElementById('btnSave1');
             if (saveButton) saveButton.disabled = false;
             var alternateSaveButton = document.getElementById('btnSave');
@@ -317,6 +370,12 @@ if ($resAllowed) {
                 } catch (e) {}
                 productionRequestId = null;
             }
+        }
+
+        function isPresentProductionValue(value) {
+            if (value === null || typeof value === 'undefined') return false;
+            var normalized = String(value).trim().toLowerCase();
+            return normalized !== '' && normalized !== '-' && normalized !== 'undefined' && normalized !== 'null';
         }
 
         function resetProductionEntry() {
@@ -347,28 +406,30 @@ if ($resAllowed) {
                 document.getElementById("btnSave1").disabled = false;
                 return;
             }
-
-            // Build defect object array
-            var objdef = [];
-            if (($("button.defitem").length) >= 1) {
-                $('.defitem').each(function(i, obj) {
-                    var dItem = obj.innerHTML;
-                    var localVar = String(dItem.trim());
-                    localVar = localVar.replace(/<\/?span[^>]*>/g, "");
-                    localVar = localVar.substr(0, localVar.indexOf(')') + 1);
-                    var defQty = parseInt(document.getElementById(localVar).innerText);
-                    var defName = localVar;
-                    var defId = localVar.match(/\d+/);
-                    tmp = {
-                        'id': defId,
-                        'name': defName.trim(),
-                        'dqty': defQty
-                    };
-                    objdef.push(tmp);
-                });
-            } else {
-                objdef = [''];
+            if (!/^\d+$/.test(document.getElementById("qty").innerText.trim())) {
+                ToastMessage("Wrong: QTY must be a whole number.", "error");
+                return;
             }
+
+            var objdef = [];
+            var defectPayloadValid = true;
+            var selectedDefectIds = {};
+            $('.defitem').each(function() {
+                var defName = (this.getAttribute('name') || '').trim();
+                var idMatch = defName.match(/\((\d+)\)\s*$/);
+                var qtyBadge = this.querySelector('.defspanitem');
+                var defQty = qtyBadge ? parseInt(qtyBadge.textContent, 10) : 0;
+                if (!idMatch || !defName || isNaN(defQty) || defQty < 1 || selectedDefectIds[idMatch[1]]) {
+                    defectPayloadValid = false;
+                    return false;
+                }
+                selectedDefectIds[idMatch[1]] = true;
+                objdef.push({
+                    id: [idMatch[1]],
+                    name: defName,
+                    dqty: defQty
+                });
+            });
 
             // Get all form values
             var OPPID = 11;
@@ -391,6 +452,42 @@ if ($resAllowed) {
             var LINE = document.getElementById("idLINE").innerText;
             var idUID = document.getElementById("UID").innerText;
             var PRDTY = document.getElementById("idpty").innerText;
+
+            var requiredValues = [
+                ['date', BUDAT],
+                ['order number', SONO],
+                ['buyer', BUYER],
+                ['style', STYLE],
+                ['color', COLOR],
+                ['size', SIZE],
+                ['user', UID],
+                ['line', LINE],
+                ['process type', PRDTY],
+                ['production type', FITTY]
+            ];
+            for (var requiredIndex = 0; requiredIndex < requiredValues.length; requiredIndex++) {
+                var requiredValue = String(requiredValues[requiredIndex][1] || '').trim().toLowerCase();
+                if (!requiredValue || requiredValue === '-' || requiredValue === 'undefined' || requiredValue === 'null' || requiredValue === 'size') {
+                    ToastMessage("Missing required " + requiredValues[requiredIndex][0] + ". No data was saved.", "error");
+                    return;
+                }
+            }
+            if (selectedTimeSlot === '-' || !/^(8|9|10|11|12|14|15|16|17|18|19|20|21|22|23)$/.test(selectedTimeSlot.trim())) {
+                ToastMessage("Please select a valid time slot. No data was saved.", "error");
+                return;
+            }
+            if (['FIT', 'DEFECT', 'REJECT'].indexOf(FITTY.trim().toUpperCase()) === -1) {
+                ToastMessage("Invalid production type. No data was saved.", "error");
+                return;
+            }
+            if (FITTY.trim().toUpperCase() === 'DEFECT' && (!defectPayloadValid || objdef.length === 0)) {
+                ToastMessage("Select valid defect values before saving. No data was saved.", "error");
+                return;
+            }
+            if (FITTY.trim().toUpperCase() === 'REJECT' && (!isPresentProductionValue(rejectName) || !isPresentProductionValue(selectedValue))) {
+                ToastMessage("Select a reject and sub-reject before saving. No data was saved.", "error");
+                return;
+            }
 
             // Never post a production row without a line number.
             // Without this the server used to accept a blank LINENO and store
@@ -452,6 +549,7 @@ if ($resAllowed) {
             if (saveButton) saveButton.disabled = true;
             var alternateSaveButton = document.getElementById('btnSave');
             if (alternateSaveButton) alternateSaveButton.disabled = true;
+            showProductionSaveOverlay();
 
             // AJAX call to save data
             $.ajax({
@@ -483,7 +581,7 @@ if ($resAllowed) {
                     var text = (typeof msg === 'string') ? msg : JSON.stringify(msg);
 
                     if (text.indexOf('DUPLICATE:') === 0) {
-                        ToastMessage(text.substring(10), "error");
+                        ToastMessage("This production request was already saved. No duplicate was added.", "success");
                         resetProductionEntry();
                         finishProductionSave(true);
                         onSizeLoad();
@@ -584,6 +682,9 @@ if ($resAllowed) {
                     console.error('AJAX Error:', error);
                     ToastMessage('Error saving data: ' + error, 'error');
                     finishProductionSave(false);
+                },
+                complete: function() {
+                    if (productionSavePending) finishProductionSave(false);
                 }
             });
         }
@@ -1318,6 +1419,12 @@ if ($resAllowed) {
 
     <!--For toast message-->
     <div id="snackbar"></div>
+    <div id="productionSaveOverlay" class="production-save-overlay" role="status" aria-live="polite" aria-hidden="true" hidden>
+        <div class="production-save-dialog">
+            <div class="production-save-spinner" aria-hidden="true"></div>
+            <div>Saving production. Please wait...</div>
+        </div>
+    </div>
 
 </body>
 

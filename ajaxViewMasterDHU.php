@@ -278,14 +278,18 @@ if (($_POST["opid"]) == 31) {
       $pLine = '';
    }
 
+   $activeDefectFilter = "AND NOT (UPPER(o.TYPE) = 'DEF' AND COALESCE(cancelled.CANCEL_QTY, 0) <= -o.QTY)";
+
    //get group by DHU CODE
    $query31A = "SELECT T.BUDAT , T.LINENO ,  T.BUYER , T.STYLE, T.P_PRO_TYPE, T.ID , T.NAME , T.TOTAL FROM
                      (SELECT T.BUDAT , T.LINENO ,  T.BUYER , T.STYLE, T.P_PRO_TYPE, T.ID , T.NAME , SUM(T.DFQTY) AS TOTAL FROM
                      (SELECT T.BUDAT , T.LINENO , T.SONO , T.BUYER , T.STYLE, T.P_PRO_TYPE, r.ID , r.NAME , r.DFQTY FROM rejectdetails AS r
                      INNER JOIN 
-                     (SELECT TID , BUDAT , LINENO , SONO , BUYER , STYLE, COALESCE(P_PRO_TYPE, '-') AS P_PRO_TYPE FROM outputdetails
-                     WHERE DATE_FORMAT(STR_TO_DATE(BUDAT,'%d-%m-%Y'),'%d/%m/%Y') = DATE_FORMAT('$pDate','%d/%m/%Y') AND TYPE <> 'FIT' AND 
-                     LINENO IN ('$pLine')) T 
+                     (SELECT o.TID , o.BUDAT , o.LINENO , o.SONO , o.BUYER , o.STYLE, COALESCE(o.P_PRO_TYPE, '-') AS P_PRO_TYPE FROM outputdetails AS o
+                     LEFT JOIN (SELECT CREFID, TYPE, SUM(QTY) AS CANCEL_QTY FROM outputdetails WHERE CREFID > 0 GROUP BY CREFID, TYPE) AS cancelled
+                     ON cancelled.CREFID = o.TID AND cancelled.TYPE = o.TYPE
+                     WHERE DATE_FORMAT(STR_TO_DATE(o.BUDAT,'%d-%m-%Y'),'%d/%m/%Y') = DATE_FORMAT('$pDate','%d/%m/%Y') AND o.TYPE <> 'FIT' AND
+                     o.LINENO IN ('$pLine') $activeDefectFilter) T
                      ON T.TID = r.OUTID) T GROUP BY T.BUDAT , T.LINENO ,  T.BUYER , T.STYLE, T.P_PRO_TYPE, T.ID , T.NAME ) T
                      ORDER BY T.TOTAL DESC";
    $result31A = mysqli_query($db, $query31A);
@@ -307,9 +311,12 @@ if (($_POST["opid"]) == 31) {
    $query31C = "SELECT T.LINENO, T.BUYER, T.STYLE, T.P_PRO_TYPE, T.BUDAT, (T.TOTAL * 100) / AB_SUM.CHECKED AS RESULT
             FROM (SELECT T.BUDAT, T.LINENO, T.BUYER, T.STYLE, T.P_PRO_TYPE, T.ID, T.NAME, SUM(T.DFQTY) AS TOTAL
                 FROM (SELECT T.BUDAT, T.LINENO, T.SONO, T.BUYER, T.STYLE, T.P_PRO_TYPE, r.ID, r.NAME, r.DFQTY
-                    FROM rejectdetails AS r INNER JOIN (SELECT TID, BUDAT, LINENO, SONO, BUYER, STYLE, COALESCE(P_PRO_TYPE, '-') AS P_PRO_TYPE
-                        FROM outputdetails WHERE DATE_FORMAT(STR_TO_DATE(BUDAT,'%d-%m-%Y'),'%d/%m/%Y') = DATE_FORMAT('$pDate','%d/%m/%Y') 
-                        AND TYPE <> 'FIT' AND LINENO IN ('$pLine')) T ON T.TID = r.OUTID) T 
+                    FROM rejectdetails AS r INNER JOIN (SELECT o.TID, o.BUDAT, o.LINENO, o.SONO, o.BUYER, o.STYLE, COALESCE(o.P_PRO_TYPE, '-') AS P_PRO_TYPE
+                        FROM outputdetails AS o
+                        LEFT JOIN (SELECT CREFID, TYPE, SUM(QTY) AS CANCEL_QTY FROM outputdetails WHERE CREFID > 0 GROUP BY CREFID, TYPE) AS cancelled
+                        ON cancelled.CREFID = o.TID AND cancelled.TYPE = o.TYPE
+                        WHERE DATE_FORMAT(STR_TO_DATE(o.BUDAT,'%d-%m-%Y'),'%d/%m/%Y') = DATE_FORMAT('$pDate','%d/%m/%Y')
+                        AND o.TYPE <> 'FIT' AND o.LINENO IN ('$pLine') $activeDefectFilter) T ON T.TID = r.OUTID) T
                 GROUP BY T.BUDAT, T.LINENO, T.BUYER, T.STYLE, T.P_PRO_TYPE, T.ID, T.NAME) T
             INNER JOIN (SELECT P_PRO_TYPE, SUM(AB.CHECKED) AS CHECKED, SUM(AB.OK) AS OK
                 FROM (SELECT BUDAT, LINENO, SONO, BUYER, STYLE, COALESCE(P_PRO_TYPE, '-') AS P_PRO_TYPE, COLOR,

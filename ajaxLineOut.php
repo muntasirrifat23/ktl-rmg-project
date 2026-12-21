@@ -48,6 +48,60 @@ $data   = $_POST;
 $OPPID  = isset($data['OPPID']) ? $data['OPPID'] : '';
 $UID    = isset($_SESSION['username']) ? $_SESSION['username'] : '';
 
+function getProductionPostValue($data, $key)
+{
+    if (!isset($data[$key]) || !is_scalar($data[$key])) {
+        return '';
+    }
+
+    return trim((string)$data[$key]);
+}
+
+function isMeaningfulProductionValue($value)
+{
+    if (!is_scalar($value)) {
+        return false;
+    }
+
+    $value = strtolower(trim((string)$value));
+    return $value !== '' && $value !== '-' && $value !== 'undefined' && $value !== 'null';
+}
+
+function hasValidProductionDefectItems($items)
+{
+    if (!is_array($items) || count($items) === 0) {
+        return false;
+    }
+
+    $seenIds = array();
+    foreach ($items as $item) {
+        if (!is_array($item) || !isset($item['id'], $item['name'], $item['dqty'])) {
+            return false;
+        }
+
+        $ids = is_array($item['id']) ? $item['id'] : array($item['id']);
+        if (count($ids) === 0) {
+            return false;
+        }
+        foreach ($ids as $rawId) {
+            $id = is_scalar($rawId) ? filter_var((string)$rawId, FILTER_VALIDATE_INT) : false;
+            if ($id === false || $id < 1 || isset($seenIds[$id])) {
+                return false;
+            }
+            $seenIds[$id] = true;
+        }
+
+        $name = $item['name'];
+        $quantity = is_scalar($item['dqty']) ? filter_var((string)$item['dqty'], FILTER_VALIDATE_INT) : false;
+        if (!isMeaningfulProductionValue($name) || strlen(trim((string)$name)) > 25 ||
+            $quantity === false || $quantity < 1) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // Production PROCESS type (SEWING / FINISHING / PACKING).
 // This is the single source of truth for which table a production row goes to.
 // Accept the client value first, then both session keys (the app writes
@@ -59,8 +113,8 @@ $prdtyCandidates = array(
     isset($_SESSION['prdty'])  ? $_SESSION['prdty']  : null
 );
 foreach ($prdtyCandidates as $prdtyCandidate) {
-    if ($prdtyCandidate === null) continue;
-    $prdtyNormalized = strtoupper(trim($prdtyCandidate));
+    if (!is_scalar($prdtyCandidate)) continue;
+    $prdtyNormalized = strtoupper(trim((string)$prdtyCandidate));
     if ($prdtyNormalized !== '') {
         $PRDTY = $prdtyNormalized;
         break;
@@ -410,26 +464,31 @@ function getRemainingWIP($db, $prdty, $lineNo, $sono, $buyer, $style, $color, $p
 //START:Option-11 save trans data
 
 if ($OPPID == 11) {
-    $BUDAT    = isset($data['BUDAT']) ? $data['BUDAT'] : '';
+    $BUDAT    = getProductionPostValue($data, 'BUDAT');
     $LINENOLV = $displayLineNo;
-    $SONOLV   = isset($data['SONO']) ? $data['SONO'] : '';
-    $BUYER    = isset($data['BUYER']) ? $data['BUYER'] : '';
-    $STYLE    = isset($data['STYLE']) ? $data['STYLE'] : '';
-    $COLOR    = isset($data['COLOR']) ? $data['COLOR'] : '';
-    $SIZE     = isset($data['SIZE']) ? $data['SIZE'] : '';
-    $QTY      = isset($data['QTY']) ? (int)$data['QTY'] : 0;
-    $UIDD     = isset($data['UID']) ? $data['UID'] : '';
-    $TYPE     = isset($data['TYPE']) ? $data['TYPE'] : '';
-    $OPID     = isset($data['OPID']) ? $data['OPID'] : '';
-    $REJID    = isset($data['REJID']) ? $data['REJID'] : array();
-    $pLINE    = isset($data['LINE']) ? $data['LINE'] : $LINENOLV;
-    $pUID     = isset($data['UID']) ? $data['UID'] : $UIDD;
-    $CC       = isset($data['CC']) ? $data['CC'] : '';
+    $SONOLV   = getProductionPostValue($data, 'SONO');
+    $BUYER    = getProductionPostValue($data, 'BUYER');
+    $STYLE    = getProductionPostValue($data, 'STYLE');
+    $COLOR    = getProductionPostValue($data, 'COLOR');
+    $SIZE     = getProductionPostValue($data, 'SIZE');
+    $rawQty   = getProductionPostValue($data, 'QTY');
+    $validatedQty = filter_var($rawQty, FILTER_VALIDATE_INT);
+    $QTY      = $validatedQty === false ? 0 : (int)$validatedQty;
+    $UIDD     = getProductionPostValue($data, 'UID');
+    $TYPE     = strtoupper(getProductionPostValue($data, 'TYPE'));
+    $OPID     = getProductionPostValue($data, 'OPID');
+    $REJID    = isset($data['REJID']) && is_array($data['REJID']) ? $data['REJID'] : array();
+    $pLINE    = getProductionPostValue($data, 'LINE');
+    $pUID     = $UIDD;
+    $CC       = getProductionPostValue($data, 'CC');
+    if (!isMeaningfulProductionValue($CC)) {
+        $CC = '-';
+    }
     $LINENOLV = $pLINE;
     $UID      = $pUID;
     $productionTimezone = new DateTimeZone('Asia/Dhaka');
     $nowDhaka = new DateTime('now', $productionTimezone);
-    $TIME_SLOT = isset($data['TIME_SLOT']) ? $data['TIME_SLOT'] : $nowDhaka->format('G');
+    $TIME_SLOT = getProductionPostValue($data, 'TIME_SLOT');
 
     if ($TYPE == "DEFECT") {
         $TYPE = 'DEF';
@@ -437,20 +496,73 @@ if ($OPPID == 11) {
         $TYPE = 'REJ';
     }
 
-    // Build production date and SBUDDAT using Bangladesh local time.
-    if (!empty($BUDAT)) {
-        $dt = DateTime::createFromFormat('!d-m-Y', $BUDAT, $productionTimezone);
-        if (!$dt) $dt = DateTime::createFromFormat('!d/m/Y', $BUDAT, $productionTimezone);
-        if ($dt) {
-            $BUDAT = $dt->format('d-m-Y');
-        } else {
-            $dt = new DateTime('today', $productionTimezone);
+    $requiredProductionValues = array(
+        'production date' => $BUDAT,
+        'order number' => $SONOLV,
+        'buyer' => $BUYER,
+        'style' => $STYLE,
+        'color' => $COLOR,
+        'size' => $SIZE,
+        'user ID' => $UIDD,
+        'line number' => $pLINE,
+        'quantity' => $rawQty,
+        'production type' => $TYPE,
+        'time slot' => $TIME_SLOT
+    );
+    foreach ($requiredProductionValues as $fieldName => $fieldValue) {
+        if (!isMeaningfulProductionValue($fieldValue)) {
+            echo "Error: Missing or invalid {$fieldName}. No production data was saved.";
+            return;
         }
-    } else {
-        $dt = new DateTime('today', $productionTimezone);
+    }
+    if (strcasecmp($SIZE, 'SIZE') === 0 || $QTY < 1) {
+        echo "Error: Select a valid size and positive quantity. No production data was saved.";
+        return;
+    }
+    if (!in_array($TYPE, array('FIT', 'DEF', 'REJ'), true)) {
+        echo "Error: Invalid production type. No production data was saved.";
+        return;
+    }
+    if ($TYPE === 'DEF' && !hasValidProductionDefectItems($REJID)) {
+        echo "Error: Select valid defect values before saving. No production data was saved.";
+        return;
+    }
+    $rejectName = getProductionPostValue($data, 'rejectName');
+    $selectedValue = getProductionPostValue($data, 'selectedValue');
+    if ($TYPE === 'REJ' &&
+        (!isMeaningfulProductionValue($rejectName) || !isMeaningfulProductionValue($selectedValue))) {
+        echo "Error: Select a reject and sub-reject before saving. No production data was saved.";
+        return;
+    }
+    if (resolveProductionTarget($PRDTY) === '') {
+        echo "Error: Production type not selected. No production data was saved.";
+        return;
     }
 
-    $selectedSlot = isset($data['TIME_SLOT']) ? (int)$data['TIME_SLOT'] : (int)$nowDhaka->format('G');
+    // Build production date and SBUDDAT using Bangladesh local time.
+    $dt = DateTime::createFromFormat('!d-m-Y', $BUDAT, $productionTimezone);
+    if (!$dt) {
+        $dt = DateTime::createFromFormat('!d/m/Y', $BUDAT, $productionTimezone);
+    }
+    $dateErrors = DateTime::getLastErrors();
+    if (!$dt || ($dateErrors !== false && ($dateErrors['warning_count'] > 0 || $dateErrors['error_count'] > 0))) {
+        echo "Error: Invalid production date. No production data was saved.";
+        return;
+    }
+    $BUDAT = $dt->format('d-m-Y');
+
+    $timeSlotHour = null;
+    if (preg_match('/^\d{1,2}$/', $TIME_SLOT)) {
+        $timeSlotHour = (int)$TIME_SLOT;
+    } elseif (preg_match('/^(\d{1,2}):[0-5]\d(?::[0-5]\d)?$/', $TIME_SLOT, $timeMatch)) {
+        $timeSlotHour = (int)$timeMatch[1];
+    }
+    $allowedTimeSlots = array(8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23);
+    if (!in_array($timeSlotHour, $allowedTimeSlots, true)) {
+        echo "Error: Select a valid time slot. No production data was saved.";
+        return;
+    }
+    $selectedSlot = $timeSlotHour;
     $isLateNight = (int)$nowDhaka->format('G') < 7; // 00:00 to 06:59
 
     if ($selectedSlot === 23 && $isLateNight) {
@@ -515,7 +627,7 @@ if ($OPPID == 11) {
     $dbLineNo = $productionDbLine;
     $UIDD     = $UIDD_clean;
 
-    $requestId = isset($data['REQUEST_ID']) ? strtolower(trim((string)$data['REQUEST_ID'])) : '';
+    $requestId = strtolower(getProductionPostValue($data, 'REQUEST_ID'));
     if (!preg_match('/^[a-f0-9]{32}$/', $requestId)) {
         echo "Error: Invalid production request. Please try again.";
         return;
@@ -529,42 +641,18 @@ if ($OPPID == 11) {
     }
 
     // Determine effective P_PRO_TYPE
-    $clientPPro = isset($data['PROTYPE']) ? trim($data['PROTYPE']) : '';
+    $clientPPro = getProductionPostValue($data, 'PROTYPE');
     if (!empty($clientPPro)) {
         $effectivePProType = $clientPPro;
     } else {
         $effectivePProType = determinePProType($db, $dbLineNo, $SONOLV, $COLOR, $BUYER, $STYLE, $PRDTY);
     }
 
-    // --- NEW OVER-PRODUCTION CHECK (matches ajaxLineIn display) ---
-    $remaining = getRemainingWIP(
-        $db,
-        $PRDTY,                 // session production type (sewing/finishing/packing)
-        $LINENOLV,
-        $SONOLV,
-        $BUYER,
-        $STYLE,
-        $COLOR,
-        $effectivePProType
-    );
-
-    // rifat
-    if ($remaining !== null && $QTY > $remaining) {
-        echo "Overproduction blocked. Remaining WIP: " . $remaining;
-        return;
-    }
-    // --- END OF CHECK ---
-
     // Proceed with saving.
     // Destination table is decided ONLY by the production process type ($PRDTY).
     // $effectivePProType is the garment product type and is used for the
     // P_PRO_TYPE column / WIP matching only - never for table routing.
     $prodTarget = resolveProductionTarget($PRDTY);
-    if ($prodTarget === '') {
-        echo "Error: Production type not selected. Please login again and select Sewing / Finishing / Packing.";
-        return;
-    }
-
     $transactionStarted = false;
     $saveOutputBufferLevel = ob_get_level();
     try {
@@ -572,6 +660,35 @@ if ($OPPID == 11) {
             throw new RuntimeException('Could not start the production transaction.');
         }
         $transactionStarted = true;
+
+        $requestIdEsc = mysqli_real_escape_string($db, $requestId);
+        $claimSql = "INSERT IGNORE INTO `production_request_keys` (`request_id`) VALUES ('{$requestIdEsc}')";
+        if (!$db->query($claimSql)) {
+            throw new RuntimeException('Could not register the production request: ' . $db->error);
+        }
+        if ($db->affected_rows !== 1) {
+            $db->rollback();
+            $transactionStarted = false;
+            echo "DUPLICATE: This production request was already saved; no duplicate row was added.";
+            return;
+        }
+
+        $remaining = getRemainingWIP(
+            $db,
+            $PRDTY,
+            $LINENOLV,
+            $SONOLV,
+            $BUYER,
+            $STYLE,
+            $COLOR,
+            $effectivePProType
+        );
+        if ($remaining !== null && $QTY > $remaining) {
+            $db->rollback();
+            $transactionStarted = false;
+            echo "Overproduction blocked. Remaining WIP: " . $remaining;
+            return;
+        }
 
         ob_start();
         if ($prodTarget === 'FINISHING') {
