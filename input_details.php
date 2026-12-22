@@ -490,9 +490,10 @@
 
     function getFloorFromLineNo(lineno) {
       if (!lineno) return null;
-      let match = String(lineno)
-        .toUpperCase()
-        .match(/L-(\d{2}B?)/);
+      let normalizedLineNo = String(lineno).toUpperCase();
+      if (normalizedLineNo === 'SUB-45') return 1;
+
+      let match = normalizedLineNo.match(/L-(\d{2}B?)/);
       if (!match) return null;
       let line = match[1];
       const floor1 = [];
@@ -530,6 +531,7 @@
     function sortRowsByFloorAndLine(rows) {
       const lineOrder = [
         '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
+        'SUB-45',
         '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
         '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
         '31', '32', '33', '34', '35', '36', '37', '38', '39', '40',
@@ -538,9 +540,9 @@
       ];
 
       function extractLine(lineNo) {
-        let match = String(lineNo || '')
-          .toUpperCase()
-          .match(/L-(\d{2}B?)/);
+        const normalizedLineNo = String(lineNo || '').toUpperCase();
+        if (normalizedLineNo === 'SUB-45') return 'SUB-45';
+        let match = normalizedLineNo.match(/L-(\d{2}B?)/);
         return match ? match[1] : '';
       }
       return [...rows].sort((a, b) => {
@@ -669,7 +671,8 @@
 
       const floorLines = {
         1: [
-          'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10'
+          'L-01', 'L-02', 'L-03', 'L-04', 'L-05', 'L-06', 'L-07', 'L-08', 'L-09', 'L-10',
+          'SUB-45'
         ],
         2: [
           'L-11', 'L-12', 'L-13', 'L-14', 'L-15', 'L-16', 'L-17', 'L-18', 'L-19', 'L-20',
